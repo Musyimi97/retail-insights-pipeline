@@ -1,0 +1,97 @@
+version: "3.9"
+
+services:
+  # ========================
+  # PostgreSQL — Data Warehouse
+  # ========================
+  postgres:
+    image: postgres:16-alpine
+    container_name: retail-warehouse
+    environment:
+      POSTGRES_DB: retail_warehouse
+      POSTGRES_USER: retail_user
+      POSTGRES_PASSWORD: retail_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./sql/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retail_user -d retail_warehouse"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - retail-network
+
+  # ========================
+  # Redis — Queue Backend
+  # ========================
+  redis:
+    image: redis:7-alpine
+    container_name: retail-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - retail-network
+
+  # ========================
+  # Application — All Services
+  # ========================
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: retail-app
+    ports:
+      - "3001:3001"
+      - "3002:3002"
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: info
+      INGESTION_PORT: 3001
+      INGESTION_HOST: 0.0.0.0
+      ANALYTICS_PORT: 3002
+      ANALYTICS_HOST: 0.0.0.0
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: retail_warehouse
+      DB_USER: retail_user
+      DB_PASSWORD: retail_secret
+      DB_POOL_MIN: 2
+      DB_POOL_MAX: 10
+      DB_SSL: "false"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QUEUE_TYPE: bullmq
+      QUEUE_NAME: retail-events
+      QUEUE_CONCURRENCY: 5
+      QUEUE_MAX_RETRIES: 3
+      QUEUE_RETRY_DELAY_MS: 1000
+      WORKER_BATCH_SIZE: 100
+      INVENTORY_ALERT_THRESHOLD: 10
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - retail-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  retail-network:
+    driver: bridge
